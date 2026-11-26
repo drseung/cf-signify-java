@@ -216,7 +216,7 @@ public class Eventing {
         }
 
         if (wigers != null) {
-            atc = Utils.concatByteArrays(atc, (new Counter(CounterArgs.builder().code(Codex.CounterCodex.ControllerIdxSigs.getValue())
+            atc = Utils.concatByteArrays(atc, (new Counter(CounterArgs.builder().code(Codex.CounterCodex.WitnessIdxSigs.getValue())
                     .count(wigers.size())
                     .build()).getQb64b()));
 
@@ -229,15 +229,19 @@ public class Eventing {
         }
 
         if (cigars != null) {
-            atc = Utils.concatByteArrays(atc, (new Counter(CounterArgs.builder().code(Codex.CounterCodex.ControllerIdxSigs.getValue())
+            atc = Utils.concatByteArrays(atc, (new Counter(CounterArgs.builder().code(Codex.CounterCodex.NonTransReceiptCouples.getValue())
                     .count(cigars.size())
                     .build()).getQb64b()));
 
             for (Cigar cigar : cigars) {
-                if (cigar.getVerfer() != null && !Codex.NonTransCodex.has(cigar.getVerfer().getCode())) {
+                if (cigar.getVerfer() == null) {
+                    throw new InvalidValueException("Attempt to use cigar=" + cigar.getQb64() + " without verfer.");
+                }
+                if (!Codex.NonTransCodex.has(cigar.getVerfer().getCode())) {
                     throw new InvalidValueException("Attempt to use transferable prefix=" + cigar.getVerfer().getQb64() + " for receipt.");
                 }
-                atc = Utils.concatByteArrays(atc, (cigar.getQb64b()));
+                atc = Utils.concatByteArrays(atc, cigar.getVerfer().getQb64b());
+                atc = Utils.concatByteArrays(atc, cigar.getQb64b());
             }
         }
 

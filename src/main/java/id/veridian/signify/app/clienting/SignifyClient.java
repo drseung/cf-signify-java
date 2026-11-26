@@ -16,6 +16,7 @@ import id.veridian.signify.app.Escrowing.Escrows;
 import id.veridian.signify.app.Exchanging.Exchanges;
 import id.veridian.signify.app.Grouping.Groups;
 import id.veridian.signify.app.Notifying.Notifications;
+import id.veridian.signify.app.Replying.Replies;
 import id.veridian.signify.app.aiding.IdentifierController;
 import id.veridian.signify.exception.HeaderVerificationException;
 import id.veridian.signify.exception.SignifyAgentException;
@@ -79,6 +80,7 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
     private Exchanges exchangesInstance = new Exchanges(this);
     private Delegations delegationsInstance = new Delegations(this);
     private Config configInstance = new Config(this);
+    private Replies repliesInstance = new Replies(this);
 
     private static final String DEFAULT_BOOT_URL = "http://localhost:3903";
     private static final Duration DEFAULT_CONNECT_TIMEOUT = Duration.ofSeconds(30);
@@ -524,6 +526,15 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
      */
     public Config config() {
         return configInstance;
+    }
+
+    /**
+     * Get replies resource
+     *
+     * @return {Replies}
+     */
+    public Replies replies() {
+        return repliesInstance;
     }
 
     @Getter

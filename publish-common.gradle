@@ -63,11 +63,11 @@ if (!name.equalsIgnoreCase("components")) {
                 String mavenCentralUsername = System.getenv('JRELEASER_MAVENCENTRAL_USERNAME')
                 String mavenCentralPassword = System.getenv('JRELEASER_MAVENCENTRAL_PASSWORD')
                 maven {
-                    name 'mavenCentralSnapshot'
-                    url 'https://central.sonatype.com/repository/maven-snapshots/'
+                    name = 'mavenCentralSnapshot'
+                    url = uri('https://central.sonatype.com/repository/maven-snapshots/')
                     credentials {
-                        username mavenCentralUsername
-                        password mavenCentralPassword
+                        username = mavenCentralUsername
+                        password = mavenCentralPassword
                     }
                 }
             }
