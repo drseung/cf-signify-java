@@ -15,12 +15,18 @@ repositories {
 }
 
 group = 'id.veridian'
-version = '0.1.2-SNAPSHOT'
 
 def commit_id = getCheckedOutGitCommitHash()
-if (project.version.endsWith("-SNAPSHOT")) {
-    version = "${project.version}".replace("-SNAPSHOT", "-${commit_id}-SNAPSHOT")
-}
+def pr_number = System.getenv('PR_NUMBER')
+def release_version = System.getenv('RELEASE_VERSION')
+
+// RELEASE_VERSION is the semver tag CI is releasing; baseVersion in
+// gradle.properties only seeds snapshots. CI sets exactly one of
+// PR_NUMBER / RELEASE_VERSION, so a build is either a snapshot or a release.
+version = release_version
+    ? release_version
+    : (pr_number ? "${baseVersion}-pr${pr_number}-${commit_id}-SNAPSHOT"
+                  : "${baseVersion}-${commit_id}-SNAPSHOT")
 
 def getCheckedOutGitCommitHash() {
     grgit.head().abbreviatedId
@@ -33,9 +39,9 @@ def lazysodiumVersion = '5.2.0'
 def jnaVersion = '5.14.0'
 def junitVersion = '5.10.0'
 def math3Version = '3.6.1'
-def jacksonVersion = '2.19.1'
-def bouncycastleVersion = '1.81'
-def jsonVersion = '20240303'
+def jacksonVersion = '2.18.11'
+def bouncycastleVersion = '1.87'
+def jsonVersion = '20260814'
 def structuredFieldsVersion = '0.4'
 def jakartaAnnotationVersion = '2.1.1'
 def jacksonNullableVersion = '0.2.6'
@@ -70,6 +76,9 @@ dependencies {
 
 allure {
     version = '2.13.6'
+    adapter {
+        allureJavaVersion = '2.35.6'
+    }
 }
 
 // JUnit Tests (unit tests)
