@@ -1,16 +1,30 @@
+import org.gradle.api.tasks.testing.TestDescriptor
+import org.gradle.api.tasks.testing.TestListener
+import org.gradle.api.tasks.testing.TestResult
+
 plugins {
     id 'maven-publish'
-    id 'java'
-    id 'io.qameta.allure' version '2.11.2'
-    id 'org.ajoberstar.grgit' version '5.2.0'
-    id 'org.jreleaser' version '1.19.0'
-    id("org.openapi.generator") version "7.18.0"
+    id 'java-library'
+    id 'io.qameta.allure' version '4.2.0'
+    id 'org.ajoberstar.grgit' version '5.3.3'
+    id 'org.jreleaser' version '1.27.0'
+    id 'org.openapi.generator' version '7.18.0'
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
 }
 
 repositories {
     mavenCentral()
     maven {
-        url 'https://central.sonatype.com/repository/maven-snapshots/'
+        url = uri('https://central.sonatype.com/repository/maven-snapshots/')
     }
 }
 
@@ -34,8 +48,8 @@ def getCheckedOutGitCommitHash() {
 
 apply from: './publish-common.gradle'
 
-def lombokVersion = '1.18.30'
-def lazysodiumVersion = '5.1.4'
+def lombokVersion = '1.18.42'
+def lazysodiumVersion = '5.2.0'
 def jnaVersion = '5.15.0'
 def junitVersion = '5.10.0'
 def math3Version = '3.6.1'
@@ -47,39 +61,51 @@ def jakartaAnnotationVersion = '2.1.1'
 def jacksonNullableVersion = '0.2.6'
 
 // test dependencies
-def testngVersion = '7.7.0'
-def mockitoVersion = '5.5.0'
+def mockitoVersion = '5.23.0'
 def mockwebVersion = '4.12.0'
+
+configurations {
+    mockitoAgent
+}
 
 dependencies {
     implementation "com.goterl:lazysodium-java:${lazysodiumVersion}"
     implementation "net.java.dev.jna:jna:${jnaVersion}"
-    implementation "org.projectlombok:lombok:${lombokVersion}"
     compileOnly "org.projectlombok:lombok:${lombokVersion}"
     annotationProcessor "org.projectlombok:lombok:${lombokVersion}"
     testCompileOnly "org.projectlombok:lombok:${lombokVersion}"
     testAnnotationProcessor "org.projectlombok:lombok:${lombokVersion}"
     implementation "org.apache.commons:commons-math3:${math3Version}"
-    implementation "com.fasterxml.jackson.core:jackson-databind:${jacksonVersion}"
+    api "com.fasterxml.jackson.core:jackson-databind:${jacksonVersion}"
     // TODO: consider a smaller blake-only package, so long as it's well used and safe of vulnerabilities.
     implementation "org.bouncycastle:bcprov-jdk18on:${bouncycastleVersion}"
     implementation "org.json:json:${jsonVersion}"
     implementation "org.greenbytes.http:structured-fields:${structuredFieldsVersion}"
-    implementation "jakarta.annotation:jakarta.annotation-api:${jakartaAnnotationVersion}"
-    implementation "org.openapitools:jackson-databind-nullable:${jacksonNullableVersion}"
+    api "jakarta.annotation:jakarta.annotation-api:${jakartaAnnotationVersion}"
+    api "org.openapitools:jackson-databind-nullable:${jacksonNullableVersion}"
 
     testImplementation platform("org.junit:junit-bom:${junitVersion}")
     testImplementation "org.junit.jupiter:junit-jupiter:${junitVersion}"
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
     testImplementation "com.squareup.okhttp3:mockwebserver:${mockwebVersion}"
-    testImplementation("org.testng:testng:${testngVersion}")
     testImplementation "org.mockito:mockito-core:${mockitoVersion}"
+    mockitoAgent("org.mockito:mockito-core:${mockitoVersion}") {
+        transitive = false
+    }
 }
 
 allure {
-    version = '2.13.6'
+    version = '2.32.0'
     adapter {
         allureJavaVersion = '2.35.6'
     }
+}
+
+tasks.withType(Test).configureEach {
+    jvmArgs '--enable-native-access=ALL-UNNAMED'
+    jvmArgumentProviders.add({
+        ["-javaagent:${configurations.mockitoAgent.asPath}".toString()]
+    } as CommandLineArgumentProvider)
 }
 
 // JUnit Tests (unit tests)
@@ -91,11 +117,12 @@ tasks.test {
         includeTestsMatching "id.veridian.signify.core.*"
         includeTestsMatching "id.veridian.signify.end.*"
     }
-    finalizedBy 'allureReport'
 }
 
-// Separate task for TestNG tests (E2E tests)
+// Separate task for E2E tests (JUnit 5)
 tasks.register('testE2E', Test) {
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
     maxParallelForks = 1
     def startTime = [:]
     def totalTests = 0
@@ -114,99 +141,72 @@ tasks.register('testE2E', Test) {
 
     testLogging {
         events "failed"
-        exceptionFormat "full"
+        exceptionFormat = "full"
         showCauses = true
         showStackTraces = true
     }
 
-    beforeTest { descriptor ->
-        startTime[descriptor] = System.currentTimeSeconds()
-        def now = java.time.LocalDateTime.now()
-        def formatter = java.time.format.DateTimeFormatter.ofPattern("dd-MM-yyyy HH:mm:ss")
-        def formattedDateTime = now.format(formatter)
-        println "\n=================================================================================\n"
-        println "Start time: ${formattedDateTime}"
-        println "Starting test: ${descriptor.className}"
-    }
-    afterTest { descriptor, result ->
-        totalTests++
-        if (result.resultType == TestResult.ResultType.SUCCESS) {
-            passedTests++
-        } else if (result.resultType == TestResult.ResultType.FAILURE) {
-            failedTests++
-        } else if (result.resultType == TestResult.ResultType.SKIPPED) {
-            skippedTests++
-        }
-        def duration = System.currentTimeSeconds() - startTime[descriptor]
-        println "Finished test: ${descriptor.className} in ${duration} seconds. Waiting for 2 seconds..."
-        Thread.sleep(2000)
+    addTestListener(new TestListener() {
+        @Override
+        void beforeSuite(TestDescriptor suite) {}
 
-    }
-
-    afterSuite { desc, result ->
-        if (desc.parent == null) { // Kiểm tra nếu là toàn bộ test suite
-            def totalDuration  = (System.nanoTime() - suiteStartTime) / 1_000_000_000
-            println "\n================================================================================="
-            println "Test Summary:"
-            println "Total Tests: ${totalTests}"
-            println "Passed: ${passedTests}"
-            println "Failed: ${failedTests}"
-            println "Skipped: ${skippedTests}"
-            println "Total Execution Time: ${totalDuration} seconds"
-            println "=================================================================================\n"
+        @Override
+        void beforeTest(TestDescriptor descriptor) {
+            startTime[descriptor] = System.currentTimeMillis() / 1000L
+            def now = java.time.LocalDateTime.now()
+            def formatter = java.time.format.DateTimeFormatter.ofPattern("dd-MM-yyyy HH:mm:ss")
+            def formattedDateTime = now.format(formatter)
+            println "\n=================================================================================\n"
+            println "Start time: ${formattedDateTime}"
+            println "Starting test: ${descriptor.className}"
         }
-    }
-    finalizedBy 'allureReport'
+
+        @Override
+        void afterTest(TestDescriptor descriptor, TestResult result) {
+            totalTests++
+            if (result.resultType == TestResult.ResultType.SUCCESS) {
+                passedTests++
+            } else if (result.resultType == TestResult.ResultType.FAILURE) {
+                failedTests++
+            } else if (result.resultType == TestResult.ResultType.SKIPPED) {
+                skippedTests++
+            }
+            def duration = (System.currentTimeMillis() / 1000L) - startTime[descriptor]
+            println "Finished test: ${descriptor.className} in ${duration} seconds. Waiting for 2 seconds..."
+            Thread.sleep(2000)
+        }
+
+        @Override
+        void afterSuite(TestDescriptor desc, TestResult result) {
+            if (desc.parent == null) {
+                def totalDuration = (System.nanoTime() - suiteStartTime) / 1_000_000_000
+                println "\n================================================================================="
+                println "Test Summary:"
+                println "Total Tests: ${totalTests}"
+                println "Passed: ${passedTests}"
+                println "Failed: ${failedTests}"
+                println "Skipped: ${skippedTests}"
+                println "Total Execution Time: ${totalDuration} seconds"
+                println "=================================================================================\n"
+            }
+        }
+    })
 }
 
+tasks.withType(Javadoc).configureEach {
+    options.addBooleanOption('Xdoclint:none', true)
+    options.addBooleanOption('quiet', true)
+}
 
-tasks.register("cleanAllure") {
+tasks.register("cleanAllure", Delete) {
     group = "cleanup"
     description = "Clean Allure results and reports"
-    doLast {
-        delete(file("build/allure-results"))
-        delete(file("build/allure-report"))
-    }
+    delete(layout.buildDirectory.dir("allure-results"))
+    delete(layout.buildDirectory.dir("allure-report"))
 }
 
 tasks.named("clean") {
     dependsOn("cleanAllure")
-}
-
-
-// Custom Allure report task for unit tests
-tasks.register('allureUnitTestReport') {
-    doLast {
-        copy {
-            from "$buildDir/allure-results" // Default results dir
-            into "$buildDir/allure-results/unitTest"
-        }
-        javaexec {
-            main = 'io.qameta.allure.cli.AllureCommand'
-            classpath = configurations.allure
-            args = ['generate', "$buildDir/allure-results/unitTest", '-o', "$buildDir/reports/allure-report/unitTest"]
-        }
-    }
-}
-
-// Custom Allure report task for E2E tests
-tasks.register('allureE2ETestReport') {
-    doLast {
-        copy {
-            from "$buildDir/allure-results" // Default results dir
-            into "$buildDir/allure-results/e2eTest"
-        }
-        javaexec {
-            main = 'io.qameta.allure.cli.AllureCommand'
-            classpath = configurations.allure
-            args = ['generate', "$buildDir/allure-results/e2eTest", '-o', "$buildDir/reports/allure-report/e2eTest"]
-        }
-    }
-}
-
-// Disable the default allureReport task if custom tasks are used
-tasks.named('allureReport') {
-    enabled = false
 }
 
 tasks.openApiGenerate {
@@ -225,7 +225,7 @@ tasks.openApiGenerate {
         modelTests    : "false",
     ])
 
-    configOptions = [
+    configOptions.set([
             library                  : "restclient",
             serializationLibrary     : "jackson",
             useJakartaEe             : "true",
@@ -234,7 +234,7 @@ tasks.openApiGenerate {
             hideGenerationTimestamp  : "true",
             openApiNullable          : "false",
             containerDefaultToNull   : "true"
-    ]
+    ])
 
     nameMappings.put("A", "AUpper")
 
@@ -267,7 +267,7 @@ tasks.register("prepareOpenApiSpec") {
         logger.lifecycle("Downloading OpenAPI spec from ${specUrl}")
         try {
             target.withOutputStream { out ->
-                new URL(specUrl).withInputStream { input -> out << input }
+                URI.create(specUrl).toURL().withInputStream { input -> out << input }
             }
         } catch (Exception ex) {
             throw new GradleException("Failed to download spec from ${specUrl}. Set SPEC_URL to a reachable spec endpoint.", ex)

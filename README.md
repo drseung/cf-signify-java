@@ -9,18 +9,18 @@ Signify focuses on two key functions of a KERI agent:
 
 The library uses **libsodium** for cryptographic operations, including generating Ed25519 key pairs for signing and X25519 key pairs for encrypting private keys. The encrypted keys are stored remotely, ensuring that the private keys are never exposed to the cloud agent.
 
-This project is built using **Java 21** and **Gradle** as the build tool.
+This project is built using **Java 25** and **Gradle 9.6.0** as the build tool.
 
 **Note:** For an example of how this library can be used in a backend, check out [cf-signify-java-example](https://github.com/veridian-id/cf-signify-java-example). This repository provides a practical implementation reference for those interested in using `cf-signify-java` in real-world applications.
 
 ---
 
 ## Prerequisites
-- **Java 21**: Ensure you have Java 21 installed. You can verify your Java version by running:
+- **Java 25**: Ensure you have Java 25 installed. You can verify your Java version by running:
   ```bash
   java -version
   ```
-- **Gradle**: This project uses Gradle as the build tool. You can install Gradle by following the instructions on the [Gradle website](https://gradle.org/install/).
+- **Gradle**: This project includes the Gradle **9.6.0** wrapper (`./gradlew`). You can also install Gradle from the [Gradle website](https://gradle.org/install/).
 
 ## Building the Project
 To build the project, navigate to the project directory and run:
@@ -32,7 +32,7 @@ To build the project, navigate to the project directory and run:
 This will compile the source code, run the tests, and package the application.
 
 ## Running Unit tests
-Unit tests are an essential part of the development process. To run the unit tests, execut
+Unit tests are an essential part of the development process. To run the unit tests, execute:
 
 ```bash
 ./gradlew clean test
