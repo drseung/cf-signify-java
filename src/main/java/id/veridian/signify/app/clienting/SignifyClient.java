@@ -32,7 +32,9 @@ import id.veridian.signify.app.credentialing.credentials.Credentials;
 import id.veridian.signify.app.credentialing.ipex.Ipex;
 import id.veridian.signify.app.credentialing.registries.Registries;
 import id.veridian.signify.cesr.util.Utils;
+import id.veridian.signify.core.AuthMode;
 import id.veridian.signify.core.Authenticater;
+import id.veridian.signify.core.EssrAuthenticater;
 import id.veridian.signify.cesr.Keeping;
 import id.veridian.signify.cesr.Keeping.ExternalModule;
 import id.veridian.signify.app.aiding.IdentifierDeps;
@@ -46,6 +48,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.*;
 import id.veridian.signify.generated.keria.model.Tier;
@@ -60,6 +63,8 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
     private int pidx;
     private Agent agent;
     private Authenticater authn;
+    private EssrAuthenticater essrAuthn;
+    private AuthMode authMode;
     private Keeping.KeyManager manager;
     private Tier tier;
     private String bootUrl;
@@ -114,6 +119,20 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
     }
 
     /**
+     * @param authMode authentication mode ({@link AuthMode#SIGNED_HEADERS} or {@link AuthMode#ESSR})
+     */
+    public SignifyClient(
+        String url,
+        String bran,
+        Tier tier,
+        String bootUrl,
+        List<ExternalModule> externalModules,
+        AuthMode authMode
+    ) {
+        this(url, bran, tier, bootUrl, externalModules, KeriaVersionCheck.disabled(), authMode);
+    }
+
+    /**
      * @param versionCheck whether KERIA has to satisfy a minimum version, see {@link KeriaVersionCheck}
      */
     public SignifyClient(
@@ -124,6 +143,22 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
         List<ExternalModule> externalModules,
         KeriaVersionCheck versionCheck
     ) {
+        this(url, bran, tier, bootUrl, externalModules, versionCheck, AuthMode.SIGNED_HEADERS);
+    }
+
+    /**
+     * @param versionCheck whether KERIA has to satisfy a minimum version, see {@link KeriaVersionCheck}
+     * @param authMode     authentication mode ({@link AuthMode#SIGNED_HEADERS} or {@link AuthMode#ESSR})
+     */
+    public SignifyClient(
+        String url,
+        String bran,
+        Tier tier,
+        String bootUrl,
+        List<ExternalModule> externalModules,
+        KeriaVersionCheck versionCheck,
+        AuthMode authMode
+    ) {
         tier = tier != null ? tier : Tier.LOW;
         this.url = url;
         if (bran.length() < 21) {
@@ -133,12 +168,14 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
         this.pidx = 0;
         this.controller = new Controller(bran, tier);
         this.authn = null;
+        this.essrAuthn = null;
+        this.authMode = authMode != null ? authMode : AuthMode.SIGNED_HEADERS;
         this.agent = null;
         this.manager = null;
         this.tier = tier;
         this.bootUrl = bootUrl != null ? bootUrl : DEFAULT_BOOT_URL;
         this.externalModules = externalModules != null ? externalModules : new ArrayList<>();
-        this.versionCheck = versionCheck;
+        this.versionCheck = versionCheck != null ? versionCheck : KeriaVersionCheck.disabled();
     }
 
     public Object[] getData() {
@@ -300,6 +337,13 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
             this.controller.getSigner(),
             this.agent.getVerfer()
         );
+
+        this.essrAuthn = new EssrAuthenticater(
+            this.controller.getPre(),
+            this.agent.getPre(),
+            this.controller.getSigner(),
+            this.agent.getVerfer()
+        );
     }
 
     /**
@@ -320,6 +364,10 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
         Object data,
         Map<String, String> extraHeaders
     ) {
+        if (this.authMode == AuthMode.ESSR) {
+            return fetchEssr(path, method, data, extraHeaders);
+        }
+
         Map<String, String> headers = new LinkedHashMap<>();
         Map<String, String> signedHeaders;
         headers.put("signify-resource", this.controller.getPre());
@@ -414,16 +462,100 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
         versionCheck.minimum().ifPresent(minimum -> request.setHeader(HEADER_KERIA_MIN_VERSION, minimum));
     }
 
-    private HttpResponse<String> sendToAgent(HttpRequest request) {
-        HttpResponse<String> response = send(request);
-        if (response == null || response.statusCode() != HTTP_UPGRADE_REQUIRED) {
+    private HttpResponse<String> fetchEssr(
+        String path,
+        String method,
+        Object data,
+        Map<String, String> extraHeaders
+    ) {
+        if (this.essrAuthn == null) {
+            throw new IllegalStateException("Client needs to call connect first");
+        }
+
+        byte[] bodyBytes = "GET".equals(method)
+                ? null
+                : Utils.jsonStringify(data).getBytes(StandardCharsets.UTF_8);
+
+        Map<String, String> innerExtraHeaders = new LinkedHashMap<>();
+        if (extraHeaders != null) {
+            innerExtraHeaders.putAll(extraHeaders);
+        }
+        versionCheck.minimum().ifPresent(minimum -> innerExtraHeaders.put(HEADER_KERIA_MIN_VERSION, minimum));
+
+        EssrAuthenticater.EssrRequest essrRequest = this.essrAuthn.wrapRequest(
+                this.url,
+                path,
+                method,
+                bodyBytes,
+                innerExtraHeaders
+        );
+
+        String normalizedBase = this.url.endsWith("/")
+                ? this.url.substring(0, this.url.length() - 1)
+                : this.url;
+        String normalizedPath = path.startsWith("/") ? path : "/" + path;
+
+        HttpRequest.Builder outerBuilder = HttpRequest.newBuilder()
+                .uri(URI.create(normalizedBase + "/"))
+                .POST(HttpRequest.BodyPublishers.ofByteArray(essrRequest.body()));
+        essrRequest.headers().forEach(outerBuilder::header);
+        withMinKeriaVersion(outerBuilder);
+
+        HttpResponse<byte[]> outerResponse = sendBytesToAgent(outerBuilder.build());
+        if (outerResponse.statusCode() != HttpURLConnection.HTTP_OK) {
+            String outerBody = outerResponse.body() != null
+                    ? new String(outerResponse.body(), StandardCharsets.UTF_8)
+                    : "";
+            throw SignifyAgentException.from(method, path, outerResponse.statusCode(), outerBody);
+        }
+
+        HttpRequest logicalRequest = HttpRequest.newBuilder()
+                .uri(URI.create(normalizedBase + normalizedPath))
+                .method(method, HttpRequest.BodyPublishers.noBody())
+                .build();
+
+        HttpResponse<String> response = this.essrAuthn.unwrapResponse(outerResponse, logicalRequest);
+        checkUpgradeRequired(response.statusCode(), response.body());
+
+        if ("GET".equals(method) && response.statusCode() == HttpURLConnection.HTTP_NOT_FOUND) {
             return response;
         }
 
+        if (response.statusCode() < 200 || response.statusCode() > 299) {
+            throw SignifyAgentException.from(method, path, response.statusCode(), response.body());
+        }
+
+        return response;
+    }
+
+    private HttpResponse<String> sendToAgent(HttpRequest request) {
+        HttpResponse<String> response = send(request);
+        if (response == null) {
+            return null;
+        }
+        checkUpgradeRequired(response.statusCode(), response.body());
+        return response;
+    }
+
+    private HttpResponse<byte[]> sendBytesToAgent(HttpRequest request) {
+        HttpResponse<byte[]> response = sendBytes(request);
+        if (response.statusCode() == HTTP_UPGRADE_REQUIRED) {
+            String body = response.body() != null
+                    ? new String(response.body(), StandardCharsets.UTF_8)
+                    : "";
+            checkUpgradeRequired(response.statusCode(), body);
+        }
+        return response;
+    }
+
+    private void checkUpgradeRequired(int statusCode, String body) {
+        if (statusCode != HTTP_UPGRADE_REQUIRED) {
+            return;
+        }
         // 426 is also a generic HTTP status: one without a KERIA version is not a version refusal
-        Optional<String> version = refusedByVersion(response);
+        Optional<String> version = refusedByVersion(body);
         if (version.isEmpty()) {
-            return response;
+            return;
         }
         throw versionCheck.isEnabled()
                 ? incompatible(version.get())
@@ -437,10 +569,10 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
                 : KeriaVersionException.keriaOutdated(version, minimum);
     }
 
-    private static Optional<String> refusedByVersion(HttpResponse<String> response) {
+    private static Optional<String> refusedByVersion(String body) {
         try {
             return Optional.ofNullable(
-                    Utils.fromJson(response.body(), new TypeReference<Map<String, String>>() {}).get("version"));
+                    Utils.fromJson(body, new TypeReference<Map<String, String>>() {}).get("version"));
         } catch (SignifySerializationException exception) {
             return Optional.empty();
         }
@@ -457,6 +589,18 @@ public class SignifyClient implements IdentifierDeps, OperationsDeps {
             if (isKeria204ContentLengthViolation(exception)) {
                 return null;
             }
+            throw new SignifyTransportException(
+                    String.format("HTTP %s %s failed without a response", request.method(), request.uri().getPath()), exception);
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new SignifyInterruptedException(exception);
+        }
+    }
+
+    private HttpResponse<byte[]> sendBytes(HttpRequest request) {
+        try {
+            return httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
+        } catch (IOException exception) {
             throw new SignifyTransportException(
                     String.format("HTTP %s %s failed without a response", request.method(), request.uri().getPath()), exception);
         } catch (InterruptedException exception) {
