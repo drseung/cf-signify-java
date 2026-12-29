@@ -9,7 +9,7 @@ if (!name.equalsIgnoreCase("components")) {
     }
     javadoc {
         options {
-            failOnError false
+            failOnError = false
         }
     }
     publishing {
@@ -17,7 +17,7 @@ if (!name.equalsIgnoreCase("components")) {
             mavenJava(MavenPublication) {
                 from components.java
 
-                artifactId 'signify'
+                artifactId = 'signify'
 
                 pom {
                     name = 'signify'
@@ -47,7 +47,7 @@ if (!name.equalsIgnoreCase("components")) {
         repositories {
             maven {
                 name = 'build'
-                url = rootProject.projectDir.path + '/build/staging-deploy'
+                url = layout.buildDirectory.dir('staging-deploy')
             }
 
             maven {
